@@ -260,6 +260,31 @@ export class SheetsService {
             "userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,textFormat)",
         },
       },
+      // Limpa fundo/fonte das linhas de dados (A2:K) para nunca herdarem o estilo do cabeçalho
+      {
+        repeatCell: {
+          range: {
+            sheetId: mainId,
+            startRowIndex: 1,
+            startColumnIndex: 0,
+            endColumnIndex: 11,
+          },
+          cell: {
+            userEnteredFormat: {
+              backgroundColor: { red: 1, green: 1, blue: 1 },
+              horizontalAlignment: "LEFT",
+              verticalAlignment: "MIDDLE",
+              textFormat: {
+                foregroundColor: { red: 0.1, green: 0.1, blue: 0.1 },
+                bold: false,
+                fontSize: 10,
+              },
+            },
+          },
+          fields:
+            "userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,textFormat)",
+        },
+      },
       // Alinhamento centralizado para ID, Data e Tipo
       {
         repeatCell: {
@@ -298,7 +323,7 @@ export class SheetsService {
             "userEnteredFormat(numberFormat,horizontalAlignment,verticalAlignment)",
         },
       },
-      // Coluna Mensagem_Resumo_ID (J) discreta (cinza claro)
+      // Coluna Mensagem_Resumo_ID (J) discreta e com CLIP para não vazar
       {
         repeatCell: {
           range: {
@@ -309,13 +334,14 @@ export class SheetsService {
           },
           cell: {
             userEnteredFormat: {
+              wrapStrategy: "CLIP",
               textFormat: {
                 foregroundColor: { red: 0.55, green: 0.58, blue: 0.63 },
                 fontSize: 8,
               },
             },
           },
-          fields: "userEnteredFormat.textFormat",
+          fields: "userEnteredFormat(wrapStrategy,textFormat)",
         },
       },
       // Formatação condicional: Lucro (verde) e Gasto (vermelho) na coluna C
@@ -520,7 +546,7 @@ export class SheetsService {
       spreadsheetId: this.spreadsheetId,
       range: `${this.sheetName}!A:K`,
       valueInputOption: "USER_ENTERED",
-      insertDataOption: "INSERT_ROWS",
+      insertDataOption: "OVERWRITE",
       requestBody: { values: rows },
     });
 
