@@ -1,0 +1,30 @@
+{
+  "name": "ia-controle-de-gasto",
+  "version": "1.0.0",
+  "description": "Assistente de IA via WhatsApp para controle financeiro (áudios, comprovantes, PDFs e extratos) integrado ao Google Planilhas",
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "test": "vitest run",
+    "subscribe-waba": "tsx src/scripts/subscribe-waba.ts",
+    "format-sheet": "tsx src/scripts/format-sheet.ts"
+  },
+  "keywords": ["whatsapp", "gemini", "google-sheets", "finance", "ai-assistant"],
+  "license": "ISC",
+  "dependencies": {
+    "@google/genai": "^1.30.0",
+    "dotenv": "^17.2.3",
+    "express": "^5.1.0",
+    "googleapis": "^166.0.0",
+    "zod": "^4.1.13"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.10.1",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.14"
+  }
+}

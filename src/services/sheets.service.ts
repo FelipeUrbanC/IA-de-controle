@@ -1,0 +1,691 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { google, type sheets_v4 } from "googleapis";
+import { getEnv } from "../config/env.js";
+import type { ExtractedTransaction, StoredTransaction } from "../types/finance.js";
+import { getNowTimestampBR } from "../utils/formatters.js";
+
+const HEADERS = [
+  "ID",
+  "Data",
+  "Tipo",
+  "Categoria",
+  "Descricao",
+  "Valor",
+  "Forma_Pagamento",
+  "Origem",
+  "Observacoes",
+  "Mensagem_Resumo_ID",
+  "Criado_Em",
+];
+
+export class SheetsService {
+  private sheets: sheets_v4.Sheets;
+  private spreadsheetId: string;
+  private sheetName: string;
+  private initialized = false;
+  private numericSheetId: number | null = null;
+  private resumoSheetId: number | null = null;
+
+  constructor() {
+    const env = getEnv();
+    this.spreadsheetId = env.GOOGLE_SPREADSHEET_ID;
+    this.sheetName = env.GOOGLE_SHEET_NAME;
+
+    const auth = this.createAuthClient(
+      env.GOOGLE_SERVICE_ACCOUNT_PATH,
+      env.GOOGLE_SERVICE_ACCOUNT_JSON
+    );
+    this.sheets = google.sheets({ version: "v4", auth });
+  }
+
+  private createAuthClient(credentialsPath: string, credentialsJson: string) {
+    const scopes = ["https://www.googleapis.com/auth/spreadsheets"];
+
+    if (credentialsJson && credentialsJson.trim()) {
+      const parsed = JSON.parse(credentialsJson);
+      return new google.auth.GoogleAuth({ credentials: parsed, scopes });
+    }
+
+    const resolvedPath = path.resolve(credentialsPath);
+    if (!fs.existsSync(resolvedPath)) {
+      throw new Error(
+        `Arquivo de credenciais Google não encontrado em "${resolvedPath}". Configure GOOGLE_SERVICE_ACCOUNT_PATH ou GOOGLE_SERVICE_ACCOUNT_JSON.`
+      );
+    }
+
+    return new google.auth.GoogleAuth({ keyFile: resolvedPath, scopes });
+  }
+
+  async ensureInitialized(): Promise<void> {
+    if (this.initialized) return;
+
+    const meta = await this.sheets.spreadsheets.get({
+      spreadsheetId: this.spreadsheetId,
+    });
+
+    const existingSheets = meta.data.sheets ?? [];
+    let mainSheet = existingSheets.find(
+      (s) => s.properties?.title === this.sheetName
+    );
+
+    const requests: sheets_v4.Schema$Request[] = [];
+
+    if (!mainSheet) {
+      requests.push({
+        addSheet: {
+          properties: {
+            title: this.sheetName,
+            gridProperties: { frozenRowCount: 1 },
+          },
+        },
+      });
+    } else {
+      this.numericSheetId = mainSheet.properties?.sheetId ?? null;
+    }
+
+    const resumoSheet = existingSheets.find((s) => s.properties?.title === "Resumo");
+    if (!resumoSheet) {
+      requests.push({
+        addSheet: {
+          properties: { title: "Resumo" },
+        },
+      });
+    } else {
+      this.resumoSheetId = resumoSheet.properties?.sheetId ?? null;
+    }
+
+    if (requests.length > 0) {
+      const batchRes = await this.sheets.spreadsheets.batchUpdate({
+        spreadsheetId: this.spreadsheetId,
+        requestBody: { requests },
+      });
+
+      for (const reply of batchRes.data.replies ?? []) {
+        if (reply.addSheet?.properties?.title === this.sheetName) {
+          this.numericSheetId = reply.addSheet.properties.sheetId ?? null;
+        }
+        if (reply.addSheet?.properties?.title === "Resumo") {
+          this.resumoSheetId = reply.addSheet.properties.sheetId ?? null;
+        }
+      }
+    }
+
+    // Verifica cabeçalho da aba principal
+    const headerRes = await this.sheets.spreadsheets.values.get({
+      spreadsheetId: this.spreadsheetId,
+      range: `${this.sheetName}!A1:K1`,
+    });
+
+    const firstRow = headerRes.data.values?.[0] ?? [];
+    if (firstRow.length === 0) {
+      await this.sheets.spreadsheets.values.update({
+        spreadsheetId: this.spreadsheetId,
+        range: `${this.sheetName}!A1:K1`,
+        valueInputOption: "USER_ENTERED",
+        requestBody: { values: [HEADERS] },
+      });
+    }
+
+    // Popula fórmulas na aba Resumo caso esteja vazia
+    if (!resumoSheet) {
+      await this.updateResumoValues();
+    }
+
+    this.initialized = true;
+  }
+
+  private async updateResumoValues(): Promise<{
+    lucrosHeaderRowIndex: number;
+    totalRows: number;
+  }> {
+    const categoriesGasto = [
+      "Funcionários",
+      "Alimentação",
+      "Transporte",
+      "Moradia",
+      "Saúde",
+      "Lazer",
+      "Educação",
+      "Assinaturas",
+      "Compras",
+      "Impostos",
+      "Outros",
+    ];
+    const categoriesLucro = ["Vendas", "Serviços", "Salário", "Investimentos", "Outros"];
+
+    const values: Array<Array<string | number>> = [
+      ["Resumo Financeiro Geral", "Valor"],
+      ["Total Lucros", `=SUMIF('${this.sheetName}'!C:C;"Lucro";'${this.sheetName}'!F:F)`],
+      ["Total Gastos", `=SUMIF('${this.sheetName}'!C:C;"Gasto";'${this.sheetName}'!F:F)`],
+      ["Saldo Geral", "=B2-B3"],
+      ["Qtd. Lançamentos", `=MAX(0;COUNTA('${this.sheetName}'!A:A)-1)`],
+      ["", ""],
+      ["Gastos por Categoria", "Total (R$)"],
+      ...categoriesGasto.map((cat) => [
+        cat,
+        `=SUMIFS('${this.sheetName}'!F:F;'${this.sheetName}'!C:C;"Gasto";'${this.sheetName}'!D:D;"${cat}")`,
+      ]),
+      ["", ""],
+      ["Lucros por Categoria", "Total (R$)"],
+      ...categoriesLucro.map((cat) => [
+        cat,
+        `=SUMIFS('${this.sheetName}'!F:F;'${this.sheetName}'!C:C;"Lucro";'${this.sheetName}'!D:D;"${cat}")`,
+      ]),
+    ];
+
+    await this.sheets.spreadsheets.values.update({
+      spreadsheetId: this.spreadsheetId,
+      range: `Resumo!A1:B${values.length}`,
+      valueInputOption: "USER_ENTERED",
+      requestBody: { values },
+    });
+
+    const lucrosHeaderRowIndex = 8 + categoriesGasto.length; // linha 7 (idx 6) + categorias + 1 linha em branco
+    return { lucrosHeaderRowIndex, totalRows: values.length };
+  }
+
+  async formatSpreadsheet(): Promise<void> {
+    await this.ensureInitialized();
+    const { lucrosHeaderRowIndex, totalRows } = await this.updateResumoValues();
+
+    if (this.numericSheetId === null || this.resumoSheetId === null) {
+      throw new Error("IDs internos das abas não encontrados.");
+    }
+
+    const mainId = this.numericSheetId;
+    const resumoId = this.resumoSheetId;
+
+    const columnWidths = [115, 105, 95, 145, 280, 125, 155, 130, 230, 140, 160];
+    const widthRequests: sheets_v4.Schema$Request[] = columnWidths.map((px, idx) => ({
+      updateDimensionProperties: {
+        range: {
+          sheetId: mainId,
+          dimension: "COLUMNS",
+          startIndex: idx,
+          endIndex: idx + 1,
+        },
+        properties: { pixelSize: px },
+        fields: "pixelSize",
+      },
+    }));
+
+    const requests: sheets_v4.Schema$Request[] = [
+      // Congela cabeçalho da aba Lancamentos e aplica filtro automático
+      {
+        updateSheetProperties: {
+          properties: {
+            sheetId: mainId,
+            gridProperties: { frozenRowCount: 1 },
+          },
+          fields: "gridProperties.frozenRowCount",
+        },
+      },
+      {
+        setBasicFilter: {
+          filter: {
+            range: {
+              sheetId: mainId,
+              startRowIndex: 0,
+              startColumnIndex: 0,
+              endColumnIndex: 11,
+            },
+          },
+        },
+      },
+      // Estilo do cabeçalho (Lancamentos!A1:K1)
+      {
+        repeatCell: {
+          range: {
+            sheetId: mainId,
+            startRowIndex: 0,
+            endRowIndex: 1,
+            startColumnIndex: 0,
+            endColumnIndex: 11,
+          },
+          cell: {
+            userEnteredFormat: {
+              backgroundColor: { red: 0.12, green: 0.16, blue: 0.23 },
+              horizontalAlignment: "CENTER",
+              verticalAlignment: "MIDDLE",
+              textFormat: {
+                foregroundColor: { red: 1, green: 1, blue: 1 },
+                bold: true,
+                fontSize: 10,
+              },
+            },
+          },
+          fields:
+            "userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,textFormat)",
+        },
+      },
+      // Alinhamento centralizado para ID, Data e Tipo
+      {
+        repeatCell: {
+          range: {
+            sheetId: mainId,
+            startRowIndex: 1,
+            startColumnIndex: 0,
+            endColumnIndex: 3,
+          },
+          cell: {
+            userEnteredFormat: {
+              horizontalAlignment: "CENTER",
+              verticalAlignment: "MIDDLE",
+            },
+          },
+          fields: "userEnteredFormat(horizontalAlignment,verticalAlignment)",
+        },
+      },
+      // Formatação de moeda BRL na coluna Valor (F)
+      {
+        repeatCell: {
+          range: {
+            sheetId: mainId,
+            startRowIndex: 1,
+            startColumnIndex: 5,
+            endColumnIndex: 6,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: { type: "CURRENCY", pattern: '"R$" #,##0.00' },
+              horizontalAlignment: "RIGHT",
+              verticalAlignment: "MIDDLE",
+            },
+          },
+          fields:
+            "userEnteredFormat(numberFormat,horizontalAlignment,verticalAlignment)",
+        },
+      },
+      // Coluna Mensagem_Resumo_ID (J) discreta (cinza claro)
+      {
+        repeatCell: {
+          range: {
+            sheetId: mainId,
+            startRowIndex: 1,
+            startColumnIndex: 9,
+            endColumnIndex: 10,
+          },
+          cell: {
+            userEnteredFormat: {
+              textFormat: {
+                foregroundColor: { red: 0.55, green: 0.58, blue: 0.63 },
+                fontSize: 8,
+              },
+            },
+          },
+          fields: "userEnteredFormat.textFormat",
+        },
+      },
+      // Formatação condicional: Lucro (verde) e Gasto (vermelho) na coluna C
+      {
+        addConditionalFormatRule: {
+          index: 0,
+          rule: {
+            ranges: [
+              {
+                sheetId: mainId,
+                startRowIndex: 1,
+                startColumnIndex: 2,
+                endColumnIndex: 3,
+              },
+            ],
+            booleanRule: {
+              condition: {
+                type: "TEXT_EQ",
+                values: [{ userEnteredValue: "Lucro" }],
+              },
+              format: {
+                backgroundColor: { red: 0.86, green: 0.99, blue: 0.91 },
+                textFormat: {
+                  foregroundColor: { red: 0.09, green: 0.4, blue: 0.2 },
+                  bold: true,
+                },
+              },
+            },
+          },
+        },
+      },
+      {
+        addConditionalFormatRule: {
+          index: 1,
+          rule: {
+            ranges: [
+              {
+                sheetId: mainId,
+                startRowIndex: 1,
+                startColumnIndex: 2,
+                endColumnIndex: 3,
+              },
+            ],
+            booleanRule: {
+              condition: {
+                type: "TEXT_EQ",
+                values: [{ userEnteredValue: "Gasto" }],
+              },
+              format: {
+                backgroundColor: { red: 1, green: 0.89, blue: 0.89 },
+                textFormat: {
+                  foregroundColor: { red: 0.6, green: 0.11, blue: 0.11 },
+                  bold: true,
+                },
+              },
+            },
+          },
+        },
+      },
+      ...widthRequests,
+      // Larguras e estilos da aba Resumo
+      {
+        updateDimensionProperties: {
+          range: { sheetId: resumoId, dimension: "COLUMNS", startIndex: 0, endIndex: 1 },
+          properties: { pixelSize: 220 },
+          fields: "pixelSize",
+        },
+      },
+      {
+        updateDimensionProperties: {
+          range: { sheetId: resumoId, dimension: "COLUMNS", startIndex: 1, endIndex: 2 },
+          properties: { pixelSize: 160 },
+          fields: "pixelSize",
+        },
+      },
+      // Limpa formatação anterior da aba Resumo antes de reaplicar cabeçalhos dinâmicos
+      {
+        repeatCell: {
+          range: {
+            sheetId: resumoId,
+            startRowIndex: 0,
+            endRowIndex: totalRows + 2,
+            startColumnIndex: 0,
+            endColumnIndex: 2,
+          },
+          cell: {
+            userEnteredFormat: {
+              backgroundColor: { red: 1, green: 1, blue: 1 },
+              textFormat: {
+                foregroundColor: { red: 0, green: 0, blue: 0 },
+                bold: false,
+                fontSize: 10,
+              },
+            },
+          },
+          fields: "userEnteredFormat(backgroundColor,textFormat)",
+        },
+      },
+      // Cabeçalhos da aba Resumo
+      ...[0, 6, lucrosHeaderRowIndex].map((rowIdx) => ({
+        repeatCell: {
+          range: {
+            sheetId: resumoId,
+            startRowIndex: rowIdx,
+            endRowIndex: rowIdx + 1,
+            startColumnIndex: 0,
+            endColumnIndex: 2,
+          },
+          cell: {
+            userEnteredFormat: {
+              backgroundColor: { red: 0.12, green: 0.16, blue: 0.23 },
+              textFormat: {
+                foregroundColor: { red: 1, green: 1, blue: 1 },
+                bold: true,
+                fontSize: 10,
+              },
+            },
+          },
+          fields: "userEnteredFormat(backgroundColor,textFormat)",
+        },
+      })),
+      // Moeda BRL na coluna B do Resumo (exceto Qtd. Lançamentos na linha 5)
+      {
+        repeatCell: {
+          range: {
+            sheetId: resumoId,
+            startRowIndex: 1,
+            endRowIndex: 4,
+            startColumnIndex: 1,
+            endColumnIndex: 2,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: { type: "CURRENCY", pattern: '"R$" #,##0.00' },
+              textFormat: { bold: true },
+            },
+          },
+          fields: "userEnteredFormat(numberFormat,textFormat)",
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: resumoId,
+            startRowIndex: 7,
+            endRowIndex: totalRows,
+            startColumnIndex: 1,
+            endColumnIndex: 2,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: { type: "CURRENCY", pattern: '"R$" #,##0.00' },
+            },
+          },
+          fields: "userEnteredFormat.numberFormat",
+        },
+      },
+    ];
+
+    await this.sheets.spreadsheets.batchUpdate({
+      spreadsheetId: this.spreadsheetId,
+      requestBody: { requests },
+    });
+  }
+
+  private generateTransactionId(): string {
+    const suffix = crypto.randomBytes(2).toString("hex").toUpperCase();
+    const timePart = String(Date.now()).slice(-4);
+    return `TX-${timePart}${suffix}`;
+  }
+
+  async appendTransactions(
+    items: ExtractedTransaction[],
+    source: string
+  ): Promise<StoredTransaction[]> {
+    await this.ensureInitialized();
+
+    const createdAt = getNowTimestampBR();
+    const prepared: Omit<StoredTransaction, "rowNumber">[] = items.map((item) => ({
+      ...item,
+      id: this.generateTransactionId(),
+      source,
+      summaryMessageId: "",
+      createdAt,
+    }));
+
+    const rows = prepared.map((item) => [
+      item.id,
+      item.date,
+      item.type,
+      item.category,
+      item.description,
+      item.amount,
+      item.paymentMethod,
+      item.source,
+      item.notes ?? "",
+      item.summaryMessageId,
+      item.createdAt,
+    ]);
+
+    const res = await this.sheets.spreadsheets.values.append({
+      spreadsheetId: this.spreadsheetId,
+      range: `${this.sheetName}!A:K`,
+      valueInputOption: "USER_ENTERED",
+      insertDataOption: "INSERT_ROWS",
+      requestBody: { values: rows },
+    });
+
+    const updatedRange = res.data.updates?.updatedRange ?? "";
+    const startRowMatch = updatedRange.match(/![A-Z]+(\d+):/);
+    const startRow = startRowMatch ? Number(startRowMatch[1]) : 2;
+
+    return prepared.map((item, idx) => ({
+      ...item,
+      rowNumber: startRow + idx,
+    }));
+  }
+
+  async attachSummaryMessageId(
+    records: StoredTransaction[],
+    summaryMessageId: string
+  ): Promise<void> {
+    if (!summaryMessageId || records.length === 0) return;
+    await this.ensureInitialized();
+
+    const data: sheets_v4.Schema$ValueRange[] = records.map((record) => ({
+      range: `${this.sheetName}!J${record.rowNumber}`,
+      values: [[summaryMessageId]],
+    }));
+
+    await this.sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId: this.spreadsheetId,
+      requestBody: {
+        valueInputOption: "RAW",
+        data,
+      },
+    });
+  }
+
+  async getAllTransactions(): Promise<StoredTransaction[]> {
+    await this.ensureInitialized();
+
+    const res = await this.sheets.spreadsheets.values.get({
+      spreadsheetId: this.spreadsheetId,
+      range: `${this.sheetName}!A2:K`,
+      valueRenderOption: "UNFORMATTED_VALUE",
+    });
+
+    const rows = res.data.values ?? [];
+    return rows
+      .map((row, idx): StoredTransaction | null => {
+        const id = String(row[0] ?? "").trim();
+        if (!id) return null;
+        return {
+          id,
+          date: String(row[1] ?? ""),
+          type: String(row[2]) === "Lucro" ? "Lucro" : "Gasto",
+          category: String(row[3] ?? ""),
+          description: String(row[4] ?? ""),
+          amount: Number(row[5] ?? 0),
+          paymentMethod: String(row[6] ?? ""),
+          source: String(row[7] ?? ""),
+          notes: String(row[8] ?? ""),
+          summaryMessageId: String(row[9] ?? ""),
+          createdAt: String(row[10] ?? ""),
+          rowNumber: idx + 2,
+        };
+      })
+      .filter((item): item is StoredTransaction => item !== null);
+  }
+
+  async findBySummaryMessageId(summaryMessageId: string): Promise<StoredTransaction[]> {
+    const all = await this.getAllTransactions();
+    return all.filter((item) => item.summaryMessageId === summaryMessageId);
+  }
+
+  async updateTransactionById(
+    id: string,
+    patch: Partial<ExtractedTransaction>
+  ): Promise<{ before: StoredTransaction; after: StoredTransaction } | null> {
+    const all = await this.getAllTransactions();
+    const target = all.find((t) => t.id.toUpperCase() === id.toUpperCase());
+    if (!target) return null;
+
+    const updated: StoredTransaction = {
+      ...target,
+      date: patch.date ?? target.date,
+      type: patch.type ?? target.type,
+      category: patch.category ?? target.category,
+      description: patch.description ?? target.description,
+      amount: patch.amount ?? target.amount,
+      paymentMethod: patch.paymentMethod ?? target.paymentMethod,
+      notes: patch.notes !== undefined ? patch.notes : target.notes,
+    };
+
+    await this.sheets.spreadsheets.values.update({
+      spreadsheetId: this.spreadsheetId,
+      range: `${this.sheetName}!A${target.rowNumber}:K${target.rowNumber}`,
+      valueInputOption: "USER_ENTERED",
+      requestBody: {
+        values: [
+          [
+            updated.id,
+            updated.date,
+            updated.type,
+            updated.category,
+            updated.description,
+            updated.amount,
+            updated.paymentMethod,
+            updated.source,
+            updated.notes ?? "",
+            updated.summaryMessageId,
+            updated.createdAt,
+          ],
+        ],
+      },
+    });
+
+    return { before: target, after: updated };
+  }
+
+  async deleteTransactionById(id: string): Promise<StoredTransaction | null> {
+    const all = await this.getAllTransactions();
+    const target = all.find((t) => t.id.toUpperCase() === id.toUpperCase());
+    if (!target || this.numericSheetId === null) return null;
+
+    await this.sheets.spreadsheets.batchUpdate({
+      spreadsheetId: this.spreadsheetId,
+      requestBody: {
+        requests: [
+          {
+            deleteDimension: {
+              range: {
+                sheetId: this.numericSheetId,
+                dimension: "ROWS",
+                startIndex: target.rowNumber - 1,
+                endIndex: target.rowNumber,
+              },
+            },
+          },
+        ],
+      },
+    });
+
+    return target;
+  }
+
+  async getPeriodSummary(monthFilter?: string): Promise<{
+    totalLucros: number;
+    totalGastos: number;
+    saldo: number;
+    count: number;
+  }> {
+    const all = await this.getAllTransactions();
+    const filtered = monthFilter
+      ? all.filter((t) => t.date.endsWith(monthFilter))
+      : all;
+
+    const totalLucros = filtered
+      .filter((t) => t.type === "Lucro")
+      .reduce((sum, t) => sum + t.amount, 0);
+    const totalGastos = filtered
+      .filter((t) => t.type === "Gasto")
+      .reduce((sum, t) => sum + t.amount, 0);
+
+    return {
+      totalLucros,
+      totalGastos,
+      saldo: totalLucros - totalGastos,
+      count: filtered.length,
+    };
+  }
+}
