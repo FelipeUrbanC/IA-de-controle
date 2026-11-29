@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: ia-controle-de-gasto
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 24
+      - key: WHATSAPP_API_VERSION
+        value: v22.0
+      - key: GEMINI_MODEL
+        value: gemini-3.7-flash
+      - key: GOOGLE_SPREADSHEET_ID
+        value: 1ShoJwR6NdfMR62bHKXpp-7ZPPkAzE4QAGLhdUmRsS2k
+      - key: GOOGLE_SHEET_NAME
+        value: Lancamentos
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_ALLOWED_NUMBERS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GOOGLE_SERVICE_ACCOUNT_JSON
+        sync: false
