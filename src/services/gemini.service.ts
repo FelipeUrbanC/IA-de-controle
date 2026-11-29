@@ -172,9 +172,16 @@ ${referencedBlock}${recentBlock}`;
       });
     }
 
-    const modelsToTry = Array.from(
-      new Set([this.model, "gemini-3.8-flash", "gemini-3.5-flash-lite"])
-    );
+    const isVisualDocument =
+      params.media !== undefined &&
+      (params.media.mimeType.startsWith("image/") ||
+        params.media.mimeType === "application/pdf");
+
+    const preferredOrder = isVisualDocument
+      ? ["gemini-3.8-flash", this.model, "gemini-3.5-flash-lite"]
+      : ["gemini-3.5-flash-lite", "gemini-3.8-flash", this.model];
+
+    const modelsToTry = Array.from(new Set(preferredOrder));
     let lastError: unknown;
 
     for (const modelName of modelsToTry) {
@@ -195,6 +202,9 @@ ${referencedBlock}${recentBlock}`;
             throw new Error("Gemini retornou resposta vazia.");
           }
 
+          console.log(
+            `[Gemini] Processado com ${modelName} (${isVisualDocument ? "imagem/PDF" : "texto/áudio"})`
+          );
           const parsedJson = JSON.parse(rawText);
           return assistantAnalysisSchema.parse(parsedJson);
         } catch (err) {
