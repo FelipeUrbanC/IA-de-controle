@@ -20,6 +20,36 @@ const HEADERS = [
   "Criado_Em",
 ];
 
+const GASTO_CATEGORIES = [
+  "Funcionários",
+  "Pensão",
+  "Alimentação",
+  "Transporte",
+  "Moradia",
+  "Saúde",
+  "Lazer",
+  "Educação",
+  "Assinaturas",
+  "Compras",
+  "Impostos",
+  "Outros",
+];
+
+const LUCRO_CATEGORIES = ["Vendas", "Serviços", "Salário", "Investimentos", "Outros"];
+
+export function normalizeSheetDate(raw: unknown): string {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 20000) {
+    // Serial de data do Google Sheets (epoch 1899-12-30)
+    const utcMs = Math.round((raw - 25569) * 86400 * 1000);
+    const d = new Date(utcMs);
+    const dd = String(d.getUTCDate()).padStart(2, "0");
+    const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const yyyy = d.getUTCFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+  }
+  return String(raw ?? "");
+}
+
 export class SheetsService {
   private sheets: sheets_v4.Sheets;
   private spreadsheetId: string;
@@ -27,6 +57,7 @@ export class SheetsService {
   private initialized = false;
   private numericSheetId: number | null = null;
   private resumoSheetId: number | null = null;
+  private livroMensalSheetId: number | null = null;
 
   constructor() {
     const env = getEnv();
@@ -96,6 +127,20 @@ export class SheetsService {
       this.resumoSheetId = resumoSheet.properties?.sheetId ?? null;
     }
 
+    const livroSheet = existingSheets.find((s) => s.properties?.title === "Livro_Mensal");
+    if (!livroSheet) {
+      requests.push({
+        addSheet: {
+          properties: {
+            title: "Livro_Mensal",
+            gridProperties: { frozenRowCount: 1 },
+          },
+        },
+      });
+    } else {
+      this.livroMensalSheetId = livroSheet.properties?.sheetId ?? null;
+    }
+
     if (requests.length > 0) {
       const batchRes = await this.sheets.spreadsheets.batchUpdate({
         spreadsheetId: this.spreadsheetId,
@@ -108,6 +153,9 @@ export class SheetsService {
         }
         if (reply.addSheet?.properties?.title === "Resumo") {
           this.resumoSheetId = reply.addSheet.properties.sheetId ?? null;
+        }
+        if (reply.addSheet?.properties?.title === "Livro_Mensal") {
+          this.livroMensalSheetId = reply.addSheet.properties.sheetId ?? null;
         }
       }
     }
@@ -128,9 +176,12 @@ export class SheetsService {
       });
     }
 
-    // Popula fórmulas na aba Resumo caso esteja vazia
+    // Popula fórmulas na aba Resumo e Livro_Mensal caso estejam vazias
     if (!resumoSheet) {
       await this.updateResumoValues();
+    }
+    if (!livroSheet) {
+      await this.updateLivroMensalValues();
     }
 
     this.initialized = true;
@@ -140,20 +191,8 @@ export class SheetsService {
     lucrosHeaderRowIndex: number;
     totalRows: number;
   }> {
-    const categoriesGasto = [
-      "Funcionários",
-      "Alimentação",
-      "Transporte",
-      "Moradia",
-      "Saúde",
-      "Lazer",
-      "Educação",
-      "Assinaturas",
-      "Compras",
-      "Impostos",
-      "Outros",
-    ];
-    const categoriesLucro = ["Vendas", "Serviços", "Salário", "Investimentos", "Outros"];
+    const categoriesGasto = GASTO_CATEGORIES;
+    const categoriesLucro = LUCRO_CATEGORIES;
 
     const values: Array<Array<string | number>> = [
       ["Resumo Financeiro Geral", "Valor"],
@@ -182,20 +221,106 @@ export class SheetsService {
       requestBody: { values },
     });
 
-    const lucrosHeaderRowIndex = 8 + categoriesGasto.length; // linha 7 (idx 6) + categorias + 1 linha em branco
+    const lucrosHeaderRowIndex = 8 + categoriesGasto.length;
     return { lucrosHeaderRowIndex, totalRows: values.length };
+  }
+
+  private colIndexToLetter(colIndexZeroBased: number): string {
+    let dividend = colIndexZeroBased + 1;
+    let letter = "";
+    while (dividend > 0) {
+      const modulo = (dividend - 1) % 26;
+      letter = String.fromCharCode(65 + modulo) + letter;
+      dividend = Math.floor((dividend - modulo) / 26);
+    }
+    return letter;
+  }
+
+  private async updateLivroMensalValues(): Promise<{
+    totalRows: number;
+    totalCols: number;
+  }> {
+    const months = [
+      "11/2026",
+      "12/2026",
+      "01/2027",
+      "02/2027",
+      "03/2027",
+      "04/2027",
+      "05/2027",
+      "06/2027",
+      "07/2027",
+      "08/2027",
+      "09/2027",
+      "10/2027",
+      "11/2027",
+      "12/2027",
+    ];
+
+    const headers = [
+      "Mês/Ano",
+      "Total Lucros",
+      "Total Gastos",
+      "Saldo do Mês",
+      "Qtd. Lançamentos",
+      ...GASTO_CATEGORIES,
+    ];
+
+    const dateExpr = `IF(ISNUMBER('${this.sheetName}'!$B$2:$B);TEXT('${this.sheetName}'!$B$2:$B;"mm/yyyy");RIGHT('${this.sheetName}'!$B$2:$B;7))`;
+
+    const monthRows = months.map((month, idx) => {
+      const rowNum = idx + 2;
+      const categoryFormulas = GASTO_CATEGORIES.map(
+        (cat) =>
+          `=ARRAYFORMULA(SUM(IF(('${this.sheetName}'!$C$2:$C="Gasto")*('${this.sheetName}'!$D$2:$D="${cat}")*(${dateExpr}=A${rowNum});'${this.sheetName}'!$F$2:$F;0)))`
+      );
+
+      return [
+        month,
+        `=ARRAYFORMULA(SUM(IF(('${this.sheetName}'!$C$2:$C="Lucro")*(${dateExpr}=A${rowNum});'${this.sheetName}'!$F$2:$F;0)))`,
+        `=ARRAYFORMULA(SUM(IF(('${this.sheetName}'!$C$2:$C="Gasto")*(${dateExpr}=A${rowNum});'${this.sheetName}'!$F$2:$F;0)))`,
+        `=B${rowNum}-C${rowNum}`,
+        `=ARRAYFORMULA(SUM(IF((${dateExpr}=A${rowNum})*('${this.sheetName}'!$A$2:$A<>"");1;0)))`,
+        ...categoryFormulas,
+      ];
+    });
+
+    const lastMonthRow = months.length + 1;
+    const totalRow = headers.map((_, colIdx) => {
+      if (colIdx === 0) return "TOTAL GERAL";
+      const colLetter = this.colIndexToLetter(colIdx);
+      return `=SUM(${colLetter}2:${colLetter}${lastMonthRow})`;
+    });
+
+    const values = [headers, ...monthRows, totalRow];
+    const lastColLetter = this.colIndexToLetter(headers.length - 1);
+
+    await this.sheets.spreadsheets.values.update({
+      spreadsheetId: this.spreadsheetId,
+      range: `Livro_Mensal!A1:${lastColLetter}${values.length}`,
+      valueInputOption: "USER_ENTERED",
+      requestBody: { values },
+    });
+
+    return { totalRows: values.length, totalCols: headers.length };
   }
 
   async formatSpreadsheet(): Promise<void> {
     await this.ensureInitialized();
     const { lucrosHeaderRowIndex, totalRows } = await this.updateResumoValues();
+    const livroMeta = await this.updateLivroMensalValues();
 
-    if (this.numericSheetId === null || this.resumoSheetId === null) {
+    if (
+      this.numericSheetId === null ||
+      this.resumoSheetId === null ||
+      this.livroMensalSheetId === null
+    ) {
       throw new Error("IDs internos das abas não encontrados.");
     }
 
     const mainId = this.numericSheetId;
     const resumoId = this.resumoSheetId;
+    const livroId = this.livroMensalSheetId;
 
     const columnWidths = [115, 105, 95, 145, 280, 125, 155, 130, 230, 140, 160];
     const widthRequests: sheets_v4.Schema$Request[] = columnWidths.map((px, idx) => ({
@@ -499,6 +624,183 @@ export class SheetsService {
           fields: "userEnteredFormat.numberFormat",
         },
       },
+      // Formatação da aba Livro_Mensal
+      {
+        updateSheetProperties: {
+          properties: {
+            sheetId: livroId,
+            gridProperties: { frozenRowCount: 1, frozenColumnCount: 1 },
+          },
+          fields: "gridProperties(frozenRowCount,frozenColumnCount)",
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: livroId,
+            startRowIndex: 0,
+            endRowIndex: 1,
+            startColumnIndex: 0,
+            endColumnIndex: livroMeta.totalCols,
+          },
+          cell: {
+            userEnteredFormat: {
+              backgroundColor: { red: 0.12, green: 0.16, blue: 0.23 },
+              horizontalAlignment: "CENTER",
+              verticalAlignment: "MIDDLE",
+              textFormat: {
+                foregroundColor: { red: 1, green: 1, blue: 1 },
+                bold: true,
+                fontSize: 10,
+              },
+            },
+          },
+          fields:
+            "userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,textFormat)",
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: livroId,
+            startRowIndex: 1,
+            endRowIndex: livroMeta.totalRows,
+            startColumnIndex: 0,
+            endColumnIndex: 1,
+          },
+          cell: {
+            userEnteredFormat: {
+              horizontalAlignment: "CENTER",
+              textFormat: { bold: true },
+            },
+          },
+          fields: "userEnteredFormat(horizontalAlignment,textFormat)",
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: livroId,
+            startRowIndex: 1,
+            endRowIndex: livroMeta.totalRows,
+            startColumnIndex: 1,
+            endColumnIndex: 4,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: { type: "CURRENCY", pattern: '"R$" #,##0.00' },
+              horizontalAlignment: "RIGHT",
+            },
+          },
+          fields: "userEnteredFormat(numberFormat,horizontalAlignment)",
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: livroId,
+            startRowIndex: 1,
+            endRowIndex: livroMeta.totalRows,
+            startColumnIndex: 4,
+            endColumnIndex: 5,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: { type: "NUMBER", pattern: "#,##0" },
+              horizontalAlignment: "CENTER",
+            },
+          },
+          fields: "userEnteredFormat(numberFormat,horizontalAlignment)",
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: livroId,
+            startRowIndex: 1,
+            endRowIndex: livroMeta.totalRows,
+            startColumnIndex: 5,
+            endColumnIndex: livroMeta.totalCols,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: { type: "CURRENCY", pattern: '"R$" #,##0.00' },
+              horizontalAlignment: "RIGHT",
+            },
+          },
+          fields: "userEnteredFormat(numberFormat,horizontalAlignment)",
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: livroId,
+            startRowIndex: livroMeta.totalRows - 1,
+            endRowIndex: livroMeta.totalRows,
+            startColumnIndex: 0,
+            endColumnIndex: livroMeta.totalCols,
+          },
+          cell: {
+            userEnteredFormat: {
+              backgroundColor: { red: 0.94, green: 0.96, blue: 0.98 },
+              textFormat: { bold: true },
+            },
+          },
+          fields: "userEnteredFormat(backgroundColor,textFormat)",
+        },
+      },
+      {
+        addConditionalFormatRule: {
+          index: 0,
+          rule: {
+            ranges: [
+              {
+                sheetId: livroId,
+                startRowIndex: 1,
+                endRowIndex: livroMeta.totalRows - 1,
+                startColumnIndex: 3,
+                endColumnIndex: 4,
+              },
+            ],
+            booleanRule: {
+              condition: { type: "NUMBER_GREATER", values: [{ userEnteredValue: "0" }] },
+              format: {
+                backgroundColor: { red: 0.86, green: 0.99, blue: 0.91 },
+                textFormat: {
+                  foregroundColor: { red: 0.09, green: 0.4, blue: 0.2 },
+                  bold: true,
+                },
+              },
+            },
+          },
+        },
+      },
+      {
+        addConditionalFormatRule: {
+          index: 1,
+          rule: {
+            ranges: [
+              {
+                sheetId: livroId,
+                startRowIndex: 1,
+                endRowIndex: livroMeta.totalRows - 1,
+                startColumnIndex: 3,
+                endColumnIndex: 4,
+              },
+            ],
+            booleanRule: {
+              condition: { type: "NUMBER_LESS", values: [{ userEnteredValue: "0" }] },
+              format: {
+                backgroundColor: { red: 1, green: 0.89, blue: 0.89 },
+                textFormat: {
+                  foregroundColor: { red: 0.6, green: 0.11, blue: 0.11 },
+                  bold: true,
+                },
+              },
+            },
+          },
+        },
+      },
     ];
 
     await this.sheets.spreadsheets.batchUpdate({
@@ -597,7 +899,7 @@ export class SheetsService {
         if (!id) return null;
         return {
           id,
-          date: String(row[1] ?? ""),
+          date: normalizeSheetDate(row[1]),
           type: String(row[2]) === "Lucro" ? "Lucro" : "Gasto",
           category: String(row[3] ?? ""),
           description: String(row[4] ?? ""),

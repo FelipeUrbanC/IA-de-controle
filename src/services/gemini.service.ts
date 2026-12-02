@@ -139,7 +139,7 @@ REGRAS DE EXTRAÇÃO (intent = "create_transactions"):
    - "amount" deve ser sempre número positivo (ex: 129.90), nunca negativo.
    - "date" sempre no formato DD/MM/AAAA. Se não houver data no áudio/texto/comprovante, use ${today}.
    - "category": use exatamente uma destas categorias padrão quando aplicável:
-     * Para Gasto: Funcionários (salários, secretária, recepcionista, enfermeiro, diarista, folha, FGTS, benefícios), Alimentação, Transporte, Moradia, Saúde, Lazer, Educação, Assinaturas, Compras, Impostos, Outros.
+     * Para Gasto: Funcionários (salários, secretária, recepcionista, enfermeiro, diarista, folha, FGTS, benefícios), Pensão (pensão alimentícia), Alimentação, Transporte, Moradia, Saúde, Lazer, Educação, Assinaturas, Compras, Impostos, Outros.
      * Para Lucro: Vendas, Serviços (consultas, procedimentos, atendimentos), Salário, Investimentos, Outros.
    - "paymentMethod": Pix, Cartão de Crédito, Cartão de Débito, Dinheiro, Boleto, Transferência ou Não informado.
 

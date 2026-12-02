@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { formatCreatedSummaryMessage } from "../src/utils/formatters.js";
 import { AssistantService } from "../src/services/assistant.service.js";
+import { normalizeSheetDate } from "../src/services/sheets.service.js";
 import type { StoredTransaction } from "../src/types/finance.js";
 import type { IncomingWhatsAppMessage } from "../src/services/whatsapp.service.js";
 
@@ -48,6 +49,14 @@ describe("formatCreatedSummaryMessage", () => {
     expect(text).toContain("Total Lucros");
     expect(text).toContain("Total Gastos");
     expect(text).toContain("responda esta mensagem");
+  });
+});
+
+describe("normalizeSheetDate", () => {
+  it("converte serial numérico do Google Sheets para DD/MM/AAAA", () => {
+    expect(normalizeSheetDate(46355)).toBe("29/11/2026");
+    expect(normalizeSheetDate(46357)).toBe("01/12/2026");
+    expect(normalizeSheetDate("01/12/2026")).toBe("01/12/2026");
   });
 });
 
