@@ -193,24 +193,35 @@ export class SheetsService {
   }> {
     const categoriesGasto = GASTO_CATEGORIES;
     const categoriesLucro = LUCRO_CATEGORIES;
+    const dateExpr = `IF(ISNUMBER('${this.sheetName}'!$B$2:$B);TEXT('${this.sheetName}'!$B$2:$B;"mm/yyyy");RIGHT('${this.sheetName}'!$B$2:$B;7))`;
 
     const values: Array<Array<string | number>> = [
-      ["Resumo Financeiro Geral", "Valor"],
-      ["Total Lucros", `=SUMIF('${this.sheetName}'!C:C;"Lucro";'${this.sheetName}'!F:F)`],
-      ["Total Gastos", `=SUMIF('${this.sheetName}'!C:C;"Gasto";'${this.sheetName}'!F:F)`],
-      ["Saldo Geral", "=B2-B3"],
-      ["Qtd. Lançamentos", `=MAX(0;COUNTA('${this.sheetName}'!A:A)-1)`],
+      ["Resumo Financeiro Mensal", "Valor"],
+      ["Mês de Referência", `=TEXT(TODAY();"mm/yyyy")`],
+      [
+        "Total Lucros (Mês)",
+        `=ARRAYFORMULA(SUM(IF(('${this.sheetName}'!$C$2:$C="Lucro")*(${dateExpr}=$B$2);'${this.sheetName}'!$F$2:$F;0)))`,
+      ],
+      [
+        "Total Gastos (Mês)",
+        `=ARRAYFORMULA(SUM(IF(('${this.sheetName}'!$C$2:$C="Gasto")*(${dateExpr}=$B$2);'${this.sheetName}'!$F$2:$F;0)))`,
+      ],
+      ["Saldo do Mês", "=B3-B4"],
+      [
+        "Qtd. Lançamentos (Mês)",
+        `=ARRAYFORMULA(SUM(IF((${dateExpr}=$B$2)*('${this.sheetName}'!$A$2:$A<>"");1;0)))`,
+      ],
       ["", ""],
-      ["Gastos por Categoria", "Total (R$)"],
+      ["Gastos por Categoria (Mês)", "Total (R$)"],
       ...categoriesGasto.map((cat) => [
         cat,
-        `=SUMIFS('${this.sheetName}'!F:F;'${this.sheetName}'!C:C;"Gasto";'${this.sheetName}'!D:D;"${cat}")`,
+        `=ARRAYFORMULA(SUM(IF(('${this.sheetName}'!$C$2:$C="Gasto")*('${this.sheetName}'!$D$2:$D="${cat}")*(${dateExpr}=$B$2);'${this.sheetName}'!$F$2:$F;0)))`,
       ]),
       ["", ""],
-      ["Lucros por Categoria", "Total (R$)"],
+      ["Lucros por Categoria (Mês)", "Total (R$)"],
       ...categoriesLucro.map((cat) => [
         cat,
-        `=SUMIFS('${this.sheetName}'!F:F;'${this.sheetName}'!C:C;"Lucro";'${this.sheetName}'!D:D;"${cat}")`,
+        `=ARRAYFORMULA(SUM(IF(('${this.sheetName}'!$C$2:$C="Lucro")*('${this.sheetName}'!$D$2:$D="${cat}")*(${dateExpr}=$B$2);'${this.sheetName}'!$F$2:$F;0)))`,
       ]),
     ];
 
@@ -221,7 +232,7 @@ export class SheetsService {
       requestBody: { values },
     });
 
-    const lucrosHeaderRowIndex = 8 + categoriesGasto.length;
+    const lucrosHeaderRowIndex = 9 + categoriesGasto.length;
     return { lucrosHeaderRowIndex, totalRows: values.length };
   }
 
@@ -262,7 +273,7 @@ export class SheetsService {
       "Total Lucros",
       "Total Gastos",
       "Saldo do Mês",
-      "Qtd. Lançamentos",
+      "Qtd.",
       ...GASTO_CATEGORIES,
     ];
 
@@ -555,18 +566,28 @@ export class SheetsService {
           cell: {
             userEnteredFormat: {
               backgroundColor: { red: 1, green: 1, blue: 1 },
+              horizontalAlignment: "LEFT",
+              verticalAlignment: "MIDDLE",
               textFormat: {
-                foregroundColor: { red: 0, green: 0, blue: 0 },
+                foregroundColor: { red: 0.1, green: 0.1, blue: 0.1 },
                 bold: false,
                 fontSize: 10,
               },
             },
           },
-          fields: "userEnteredFormat(backgroundColor,textFormat)",
+          fields:
+            "userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,textFormat)",
+        },
+      },
+      {
+        updateDimensionProperties: {
+          range: { sheetId: resumoId, dimension: "ROWS", startIndex: 0, endIndex: totalRows },
+          properties: { pixelSize: 26 },
+          fields: "pixelSize",
         },
       },
       // Cabeçalhos da aba Resumo
-      ...[0, 6, lucrosHeaderRowIndex].map((rowIdx) => ({
+      ...[0, 7, lucrosHeaderRowIndex].map((rowIdx) => ({
         repeatCell: {
           range: {
             sheetId: resumoId,
@@ -588,30 +609,85 @@ export class SheetsService {
           fields: "userEnteredFormat(backgroundColor,textFormat)",
         },
       })),
-      // Moeda BRL na coluna B do Resumo (exceto Qtd. Lançamentos na linha 5)
+      // Mês de Referência (linha 2) destacado
       {
         repeatCell: {
           range: {
             sheetId: resumoId,
             startRowIndex: 1,
-            endRowIndex: 4,
-            startColumnIndex: 1,
+            endRowIndex: 2,
+            startColumnIndex: 0,
             endColumnIndex: 2,
           },
           cell: {
             userEnteredFormat: {
-              numberFormat: { type: "CURRENCY", pattern: '"R$" #,##0.00' },
+              backgroundColor: { red: 0.94, green: 0.96, blue: 0.98 },
               textFormat: { bold: true },
             },
           },
-          fields: "userEnteredFormat(numberFormat,textFormat)",
+          fields: "userEnteredFormat(backgroundColor,textFormat)",
         },
       },
       {
         repeatCell: {
           range: {
             sheetId: resumoId,
-            startRowIndex: 7,
+            startRowIndex: 1,
+            endRowIndex: 2,
+            startColumnIndex: 1,
+            endColumnIndex: 2,
+          },
+          cell: {
+            userEnteredFormat: {
+              horizontalAlignment: "RIGHT",
+            },
+          },
+          fields: "userEnteredFormat.horizontalAlignment",
+        },
+      },
+      // Moeda BRL nos totais do Resumo (linhas 3 a 5: Lucros, Gastos, Saldo)
+      {
+        repeatCell: {
+          range: {
+            sheetId: resumoId,
+            startRowIndex: 2,
+            endRowIndex: 5,
+            startColumnIndex: 1,
+            endColumnIndex: 2,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: { type: "CURRENCY", pattern: '"R$" #,##0.00' },
+              horizontalAlignment: "RIGHT",
+              textFormat: { bold: true },
+            },
+          },
+          fields: "userEnteredFormat(numberFormat,horizontalAlignment,textFormat)",
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: resumoId,
+            startRowIndex: 5,
+            endRowIndex: 6,
+            startColumnIndex: 1,
+            endColumnIndex: 2,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: { type: "NUMBER", pattern: "#,##0" },
+              horizontalAlignment: "RIGHT",
+            },
+          },
+          fields: "userEnteredFormat(numberFormat,horizontalAlignment)",
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: resumoId,
+            startRowIndex: 8,
             endRowIndex: totalRows,
             startColumnIndex: 1,
             endColumnIndex: 2,
@@ -619,12 +695,64 @@ export class SheetsService {
           cell: {
             userEnteredFormat: {
               numberFormat: { type: "CURRENCY", pattern: '"R$" #,##0.00' },
+              horizontalAlignment: "RIGHT",
             },
           },
-          fields: "userEnteredFormat.numberFormat",
+          fields: "userEnteredFormat(numberFormat,horizontalAlignment)",
         },
       },
-      // Formatação da aba Livro_Mensal
+      // Formatação condicional no Saldo do Mês (B5) e valores zero discretos no Resumo
+      {
+        addConditionalFormatRule: {
+          index: 0,
+          rule: {
+            ranges: [
+              { sheetId: resumoId, startRowIndex: 4, endRowIndex: 5, startColumnIndex: 1, endColumnIndex: 2 },
+            ],
+            booleanRule: {
+              condition: { type: "NUMBER_GREATER", values: [{ userEnteredValue: "0" }] },
+              format: {
+                backgroundColor: { red: 0.86, green: 0.99, blue: 0.91 },
+                textFormat: { foregroundColor: { red: 0.09, green: 0.4, blue: 0.2 }, bold: true },
+              },
+            },
+          },
+        },
+      },
+      {
+        addConditionalFormatRule: {
+          index: 1,
+          rule: {
+            ranges: [
+              { sheetId: resumoId, startRowIndex: 4, endRowIndex: 5, startColumnIndex: 1, endColumnIndex: 2 },
+            ],
+            booleanRule: {
+              condition: { type: "NUMBER_LESS", values: [{ userEnteredValue: "0" }] },
+              format: {
+                backgroundColor: { red: 1, green: 0.89, blue: 0.89 },
+                textFormat: { foregroundColor: { red: 0.6, green: 0.11, blue: 0.11 }, bold: true },
+              },
+            },
+          },
+        },
+      },
+      {
+        addConditionalFormatRule: {
+          index: 2,
+          rule: {
+            ranges: [
+              { sheetId: resumoId, startRowIndex: 8, endRowIndex: totalRows, startColumnIndex: 1, endColumnIndex: 2 },
+            ],
+            booleanRule: {
+              condition: { type: "NUMBER_EQ", values: [{ userEnteredValue: "0" }] },
+              format: {
+                textFormat: { foregroundColor: { red: 0.75, green: 0.78, blue: 0.82 } },
+              },
+            },
+          },
+        },
+      },
+      // Formatação e Layout da aba Livro_Mensal
       {
         updateSheetProperties: {
           properties: {
@@ -634,6 +762,77 @@ export class SheetsService {
           fields: "gridProperties(frozenRowCount,frozenColumnCount)",
         },
       },
+      // Larguras e alturas das linhas do Livro_Mensal
+      {
+        updateDimensionProperties: {
+          range: { sheetId: livroId, dimension: "ROWS", startIndex: 0, endIndex: 1 },
+          properties: { pixelSize: 36 },
+          fields: "pixelSize",
+        },
+      },
+      {
+        updateDimensionProperties: {
+          range: {
+            sheetId: livroId,
+            dimension: "ROWS",
+            startIndex: 1,
+            endIndex: livroMeta.totalRows - 1,
+          },
+          properties: { pixelSize: 28 },
+          fields: "pixelSize",
+        },
+      },
+      {
+        updateDimensionProperties: {
+          range: {
+            sheetId: livroId,
+            dimension: "ROWS",
+            startIndex: livroMeta.totalRows - 1,
+            endIndex: livroMeta.totalRows,
+          },
+          properties: { pixelSize: 32 },
+          fields: "pixelSize",
+        },
+      },
+      ...[100, 130, 130, 130, 75].map((px, idx) => ({
+        updateDimensionProperties: {
+          range: { sheetId: livroId, dimension: "COLUMNS", startIndex: idx, endIndex: idx + 1 },
+          properties: { pixelSize: px },
+          fields: "pixelSize",
+        },
+      })),
+      {
+        updateDimensionProperties: {
+          range: {
+            sheetId: livroId,
+            dimension: "COLUMNS",
+            startIndex: 5,
+            endIndex: livroMeta.totalCols,
+          },
+          properties: { pixelSize: 115 },
+          fields: "pixelSize",
+        },
+      },
+      // Zebrado nas linhas pares do Livro_Mensal
+      ...Array.from({ length: livroMeta.totalRows - 2 }, (_, idx) => idx + 1)
+        .filter((rowIdx) => rowIdx % 2 === 0)
+        .map((rowIdx) => ({
+          repeatCell: {
+            range: {
+              sheetId: livroId,
+              startRowIndex: rowIdx,
+              endRowIndex: rowIdx + 1,
+              startColumnIndex: 1,
+              endColumnIndex: livroMeta.totalCols,
+            },
+            cell: {
+              userEnteredFormat: {
+                backgroundColor: { red: 0.97, green: 0.98, blue: 0.99 },
+              },
+            },
+            fields: "userEnteredFormat.backgroundColor",
+          },
+        })),
       {
         repeatCell: {
           range: {
@@ -648,6 +847,7 @@ export class SheetsService {
               backgroundColor: { red: 0.12, green: 0.16, blue: 0.23 },
               horizontalAlignment: "CENTER",
               verticalAlignment: "MIDDLE",
+              wrapStrategy: "WRAP",
               textFormat: {
                 foregroundColor: { red: 1, green: 1, blue: 1 },
                 bold: true,
@@ -656,7 +856,7 @@ export class SheetsService {
             },
           },
           fields:
-            "userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,textFormat)",
+            "userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,wrapStrategy,textFormat)",
         },
       },
       {
@@ -664,19 +864,23 @@ export class SheetsService {
           range: {
             sheetId: livroId,
             startRowIndex: 1,
-            endRowIndex: livroMeta.totalRows,
+            endRowIndex: livroMeta.totalRows - 1,
             startColumnIndex: 0,
             endColumnIndex: 1,
           },
           cell: {
             userEnteredFormat: {
+              backgroundColor: { red: 0.95, green: 0.96, blue: 0.98 },
               horizontalAlignment: "CENTER",
+              verticalAlignment: "MIDDLE",
               textFormat: { bold: true },
             },
           },
-          fields: "userEnteredFormat(horizontalAlignment,textFormat)",
+          fields:
+            "userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,textFormat)",
         },
       },
+      // Destaque verde em Total Lucros (B) e vermelho em Total Gastos (C)
       {
         repeatCell: {
           range: {
@@ -684,15 +888,66 @@ export class SheetsService {
             startRowIndex: 1,
             endRowIndex: livroMeta.totalRows,
             startColumnIndex: 1,
+            endColumnIndex: 2,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: { type: "CURRENCY", pattern: '"R$" #,##0.00' },
+              horizontalAlignment: "RIGHT",
+              verticalAlignment: "MIDDLE",
+              textFormat: {
+                foregroundColor: { red: 0.08, green: 0.5, blue: 0.24 },
+                bold: true,
+              },
+            },
+          },
+          fields:
+            "userEnteredFormat(numberFormat,horizontalAlignment,verticalAlignment,textFormat)",
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: livroId,
+            startRowIndex: 1,
+            endRowIndex: livroMeta.totalRows,
+            startColumnIndex: 2,
+            endColumnIndex: 3,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: { type: "CURRENCY", pattern: '"R$" #,##0.00' },
+              horizontalAlignment: "RIGHT",
+              verticalAlignment: "MIDDLE",
+              textFormat: {
+                foregroundColor: { red: 0.72, green: 0.11, blue: 0.11 },
+                bold: true,
+              },
+            },
+          },
+          fields:
+            "userEnteredFormat(numberFormat,horizontalAlignment,verticalAlignment,textFormat)",
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: livroId,
+            startRowIndex: 1,
+            endRowIndex: livroMeta.totalRows,
+            startColumnIndex: 3,
             endColumnIndex: 4,
           },
           cell: {
             userEnteredFormat: {
               numberFormat: { type: "CURRENCY", pattern: '"R$" #,##0.00' },
               horizontalAlignment: "RIGHT",
+              verticalAlignment: "MIDDLE",
+              textFormat: { bold: true },
             },
           },
-          fields: "userEnteredFormat(numberFormat,horizontalAlignment)",
+          fields:
+            "userEnteredFormat(numberFormat,horizontalAlignment,verticalAlignment,textFormat)",
         },
       },
       {
@@ -708,9 +963,11 @@ export class SheetsService {
             userEnteredFormat: {
               numberFormat: { type: "NUMBER", pattern: "#,##0" },
               horizontalAlignment: "CENTER",
+              verticalAlignment: "MIDDLE",
             },
           },
-          fields: "userEnteredFormat(numberFormat,horizontalAlignment)",
+          fields:
+            "userEnteredFormat(numberFormat,horizontalAlignment,verticalAlignment)",
         },
       },
       {
@@ -726,9 +983,11 @@ export class SheetsService {
             userEnteredFormat: {
               numberFormat: { type: "CURRENCY", pattern: '"R$" #,##0.00' },
               horizontalAlignment: "RIGHT",
+              verticalAlignment: "MIDDLE",
             },
           },
-          fields: "userEnteredFormat(numberFormat,horizontalAlignment)",
+          fields:
+            "userEnteredFormat(numberFormat,horizontalAlignment,verticalAlignment)",
         },
       },
       {
@@ -742,11 +1001,28 @@ export class SheetsService {
           },
           cell: {
             userEnteredFormat: {
-              backgroundColor: { red: 0.94, green: 0.96, blue: 0.98 },
+              backgroundColor: { red: 0.89, green: 0.91, blue: 0.94 },
               textFormat: { bold: true },
             },
           },
           fields: "userEnteredFormat(backgroundColor,textFormat)",
+        },
+      },
+      {
+        updateBorders: {
+          range: {
+            sheetId: livroId,
+            startRowIndex: 0,
+            endRowIndex: livroMeta.totalRows,
+            startColumnIndex: 0,
+            endColumnIndex: livroMeta.totalCols,
+          },
+          top: { style: "SOLID", color: { red: 0.8, green: 0.83, blue: 0.88 } },
+          bottom: { style: "SOLID", color: { red: 0.8, green: 0.83, blue: 0.88 } },
+          left: { style: "SOLID", color: { red: 0.88, green: 0.9, blue: 0.93 } },
+          right: { style: "SOLID", color: { red: 0.88, green: 0.9, blue: 0.93 } },
+          innerHorizontal: { style: "SOLID", color: { red: 0.9, green: 0.92, blue: 0.95 } },
+          innerVertical: { style: "SOLID", color: { red: 0.9, green: 0.92, blue: 0.95 } },
         },
       },
       {
@@ -796,6 +1072,29 @@ export class SheetsService {
                   foregroundColor: { red: 0.6, green: 0.11, blue: 0.11 },
                   bold: true,
                 },
+              },
+            },
+          },
+        },
+      },
+      // Valores R$ 0,00 em cinza claro nas categorias do Livro_Mensal para destacar gastos reais
+      {
+        addConditionalFormatRule: {
+          index: 2,
+          rule: {
+            ranges: [
+              {
+                sheetId: livroId,
+                startRowIndex: 1,
+                endRowIndex: livroMeta.totalRows - 1,
+                startColumnIndex: 5,
+                endColumnIndex: livroMeta.totalCols,
+              },
+            ],
+            booleanRule: {
+              condition: { type: "NUMBER_EQ", values: [{ userEnteredValue: "0" }] },
+              format: {
+                textFormat: { foregroundColor: { red: 0.78, green: 0.8, blue: 0.84 } },
               },
             },
           },
