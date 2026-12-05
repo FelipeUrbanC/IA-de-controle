@@ -22,6 +22,22 @@ app.get("/health", (_req, res) => {
   res.json({ status: "ok", service: "ia-controle-de-gasto" });
 });
 
+app.get("/format-sheet", async (req, res) => {
+  const token = req.query["token"];
+  if (token !== env.WHATSAPP_VERIFY_TOKEN) {
+    res.sendStatus(403);
+    return;
+  }
+
+  try {
+    await sheetsService.formatSpreadsheet();
+    res.json({ status: "ok", message: "Planilha formatada e organizada com sucesso!" });
+  } catch (err) {
+    console.error("Erro ao formatar planilha:", err);
+    res.status(500).json({ error: "Falha ao formatar planilha" });
+  }
+});
+
 // Verificação do Webhook da Meta (WhatsApp Cloud API)
 app.get("/webhook", (req, res) => {
   const mode = req.query["hub.mode"];

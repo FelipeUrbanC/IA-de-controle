@@ -185,6 +185,11 @@ export class SheetsService {
     }
 
     this.initialized = true;
+
+    // Aplica formatação visual automaticamente quando uma planilha nova recebe as abas pela primeira vez
+    if (!mainSheet || !resumoSheet || !livroSheet) {
+      await this.formatSpreadsheet();
+    }
   }
 
   private async updateResumoValues(): Promise<{
