@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { formatCreatedSummaryMessage } from "../src/utils/formatters.js";
 import { AssistantService } from "../src/services/assistant.service.js";
 import { normalizeSheetDate } from "../src/services/sheets.service.js";
+import { findUserConfigByPhone } from "../src/config/env.js";
 import type { StoredTransaction } from "../src/types/finance.js";
 import type { IncomingWhatsAppMessage } from "../src/services/whatsapp.service.js";
 
 beforeEach(() => {
   process.env.WHATSAPP_ALLOWED_NUMBERS = "";
+  process.env.USER_CONFIGS = "";
 });
 
 describe("formatCreatedSummaryMessage", () => {
@@ -203,5 +205,81 @@ describe("AssistantService", () => {
       expect.stringContaining("Atualizado"),
       "wamid.IN_2"
     );
+  });
+
+  it("roteia cada usuário para sua própria planilha e Gemini Key via USER_CONFIGS", async () => {
+    process.env.USER_CONFIGS = JSON.stringify([
+      {
+        name: "Flávio",
+        phones: ["5584999525494"],
+        spreadsheetId: "SHEET_FLAVIO",
+        geminiApiKey: "KEY_FLAVIO",
+      },
+      {
+        name: "Amigo",
+        phones: ["5583981590076"],
+        spreadsheetId: "SHEET_AMIGO",
+        geminiApiKey: "KEY_AMIGO",
+      },
+    ]);
+
+    expect(findUserConfigByPhone("558499525494")?.name).toBe("Flávio");
+    expect(findUserConfigByPhone("558381590076")?.name).toBe("Amigo");
+    expect(findUserConfigByPhone("5511900000000")).toBeNull();
+
+    const whatsappMock = {
+      markAsRead: vi.fn().mockResolvedValue(undefined),
+      sendTextMessage: vi.fn().mockResolvedValue("wamid.RES_1"),
+      downloadMedia: vi.fn(),
+    };
+
+    const sheetsFlavio = {
+      getAllTransactions: vi.fn().mockResolvedValue([]),
+      appendTransactions: vi.fn().mockResolvedValue([]),
+      attachSummaryMessageId: vi.fn(),
+      findBySummaryMessageId: vi.fn().mockResolvedValue([]),
+    };
+    const sheetsAmigo = {
+      getAllTransactions: vi.fn().mockResolvedValue([]),
+      appendTransactions: vi.fn().mockResolvedValue([]),
+      attachSummaryMessageId: vi.fn(),
+      findBySummaryMessageId: vi.fn().mockResolvedValue([]),
+    };
+    const geminiStub = {
+      analyzeInput: vi.fn().mockResolvedValue({
+        intent: "clarify",
+        replyMessage: "ok",
+      }),
+    };
+
+    const assistant = new AssistantService(
+      whatsappMock as never,
+      geminiStub as never,
+      sheetsFlavio as never,
+      (user) => ({
+        gemini: geminiStub as never,
+        sheets: (user.spreadsheetId === "SHEET_AMIGO" ? sheetsAmigo : sheetsFlavio) as never,
+      })
+    );
+
+    // Mensagem do Amigo sem o 9º dígito deve ir apenas para sheetsAmigo
+    await assistant.handleIncomingMessage({
+      messageId: "wamid.AMIGO_1",
+      from: "558381590076",
+      type: "text",
+      text: "Oi",
+    });
+    expect(sheetsAmigo.getAllTransactions).toHaveBeenCalledTimes(1);
+    expect(sheetsFlavio.getAllTransactions).not.toHaveBeenCalled();
+
+    // Número desconhecido não chama nenhuma planilha
+    await assistant.handleIncomingMessage({
+      messageId: "wamid.UNKNOWN_1",
+      from: "5511900000000",
+      type: "text",
+      text: "Oi",
+    });
+    expect(sheetsAmigo.getAllTransactions).toHaveBeenCalledTimes(1);
+    expect(sheetsFlavio.getAllTransactions).not.toHaveBeenCalled();
   });
 });

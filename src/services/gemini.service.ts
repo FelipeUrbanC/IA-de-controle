@@ -83,9 +83,9 @@ export class GeminiService {
   private client: GoogleGenAI;
   private model: string;
 
-  constructor() {
+  constructor(customApiKey?: string) {
     const env = getEnv();
-    this.client = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
+    this.client = new GoogleGenAI({ apiKey: customApiKey || env.GEMINI_API_KEY });
     this.model = env.GEMINI_MODEL;
   }
 

@@ -59,10 +59,10 @@ export class SheetsService {
   private resumoSheetId: number | null = null;
   private livroMensalSheetId: number | null = null;
 
-  constructor() {
+  constructor(options?: { spreadsheetId?: string; sheetName?: string }) {
     const env = getEnv();
-    this.spreadsheetId = env.GOOGLE_SPREADSHEET_ID;
-    this.sheetName = env.GOOGLE_SHEET_NAME;
+    this.spreadsheetId = options?.spreadsheetId || env.GOOGLE_SPREADSHEET_ID;
+    this.sheetName = options?.sheetName || env.GOOGLE_SHEET_NAME;
 
     const auth = this.createAuthClient(
       env.GOOGLE_SERVICE_ACCOUNT_PATH,

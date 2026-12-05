@@ -29,8 +29,16 @@ app.get("/format-sheet", async (req, res) => {
     return;
   }
 
+  const customSpreadsheetId =
+    typeof req.query["spreadsheetId"] === "string"
+      ? req.query["spreadsheetId"].trim()
+      : "";
+
   try {
-    await sheetsService.formatSpreadsheet();
+    const targetSheets = customSpreadsheetId
+      ? new SheetsService({ spreadsheetId: customSpreadsheetId })
+      : sheetsService;
+    await targetSheets.formatSpreadsheet();
     res.json({ status: "ok", message: "Planilha formatada e organizada com sucesso!" });
   } catch (err) {
     console.error("Erro ao formatar planilha:", err);

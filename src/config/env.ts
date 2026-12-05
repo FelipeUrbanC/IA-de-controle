@@ -17,8 +17,18 @@ const envSchema = z.object({
   GOOGLE_SHEET_NAME: z.string().default("Lancamentos"),
   GOOGLE_SERVICE_ACCOUNT_PATH: z.string().optional().default("./credentials/service-account.json"),
   GOOGLE_SERVICE_ACCOUNT_JSON: z.string().optional().default(""),
+  USER_CONFIGS: z.string().optional().default(""),
 });
 
+export const userConfigItemSchema = z.object({
+  name: z.string().min(1),
+  phones: z.array(z.string().min(1)).min(1),
+  spreadsheetId: z.string().min(1),
+  sheetName: z.string().optional(),
+  geminiApiKey: z.string().optional(),
+});
+
+export type UserConfig = z.infer<typeof userConfigItemSchema>;
 export type AppEnv = z.infer<typeof envSchema>;
 
 let cachedEnv: AppEnv | null = null;
@@ -45,4 +55,34 @@ export function getAllowedNumbers(): string[] {
     .split(",")
     .map((n) => n.replace(/\D/g, ""))
     .filter(Boolean);
+}
+
+function getBrazilianVariants(digits: string): string[] {
+  const variants = new Set([digits]);
+  if (digits.startsWith("55") && digits.length === 12) {
+    variants.add(`${digits.slice(0, 4)}9${digits.slice(4)}`);
+  } else if (digits.startsWith("55") && digits.length === 13 && digits[4] === "9") {
+    variants.add(`${digits.slice(0, 4)}${digits.slice(5)}`);
+  }
+  return [...variants];
+}
+
+export function getUserConfigs(): UserConfig[] {
+  const raw = (process.env.USER_CONFIGS ?? "").trim();
+  if (!raw) return [];
+  const parsed = JSON.parse(raw);
+  return z.array(userConfigItemSchema).parse(parsed);
+}
+
+export function findUserConfigByPhone(phone: string): UserConfig | null {
+  const configs = getUserConfigs();
+  if (configs.length === 0) return null;
+
+  const senderVariants = getBrazilianVariants(phone.replace(/\D/g, ""));
+  for (const cfg of configs) {
+    const cfgDigits = cfg.phones.map((p) => p.replace(/\D/g, ""));
+    const matched = senderVariants.some((v) => cfgDigits.includes(v));
+    if (matched) return cfg;
+  }
+  return null;
 }

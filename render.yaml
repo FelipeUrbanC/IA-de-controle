@@ -29,3 +29,5 @@ services:
         sync: false
       - key: GOOGLE_SERVICE_ACCOUNT_JSON
         sync: false
+      - key: USER_CONFIGS
+        sync: false

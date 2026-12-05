@@ -1,4 +1,9 @@
-import { getAllowedNumbers } from "../config/env.js";
+import {
+  findUserConfigByPhone,
+  getAllowedNumbers,
+  getUserConfigs,
+  type UserConfig,
+} from "../config/env.js";
 import type { MediaAttachment, StoredTransaction } from "../types/finance.js";
 import { formatCreatedSummaryMessage, formatCurrencyBRL } from "../utils/formatters.js";
 import { GeminiService } from "./gemini.service.js";
@@ -19,14 +24,66 @@ const SUPPORTED_MEDIA_MIMES = new Set([
   "application/pdf",
 ]);
 
+export type UserServiceResolver = (user: UserConfig) => {
+  gemini: GeminiService;
+  sheets: SheetsService;
+};
+
 export class AssistantService {
   private processedMessageIds = new Set<string>();
+  private geminiCache = new Map<string, GeminiService>();
+  private sheetsCache = new Map<string, SheetsService>();
 
   constructor(
     private whatsapp: WhatsAppService,
     private gemini: GeminiService,
-    private sheets: SheetsService
+    private sheets: SheetsService,
+    private userServiceResolver?: UserServiceResolver
   ) {}
+
+  private resolveServicesForSender(
+    senderPhone: string
+  ): { gemini: GeminiService; sheets: SheetsService; userLabel: string } | null {
+    const userConfigs = getUserConfigs();
+
+    if (userConfigs.length > 0) {
+      const matched = findUserConfigByPhone(senderPhone);
+      if (!matched) {
+        return null;
+      }
+
+      if (this.userServiceResolver) {
+        return { ...this.userServiceResolver(matched), userLabel: matched.name };
+      }
+
+      const geminiKey = matched.geminiApiKey?.trim() || "__default__";
+      let geminiSvc = this.geminiCache.get(geminiKey);
+      if (!geminiSvc) {
+        geminiSvc =
+          geminiKey === "__default__" ? this.gemini : new GeminiService(geminiKey);
+        this.geminiCache.set(geminiKey, geminiSvc);
+      }
+
+      const sheetKey = `${matched.spreadsheetId}::${matched.sheetName ?? ""}`;
+      let sheetsSvc = this.sheetsCache.get(sheetKey);
+      if (!sheetsSvc) {
+        sheetsSvc = new SheetsService({
+          spreadsheetId: matched.spreadsheetId,
+          sheetName: matched.sheetName,
+        });
+        this.sheetsCache.set(sheetKey, sheetsSvc);
+      }
+
+      return { gemini: geminiSvc, sheets: sheetsSvc, userLabel: matched.name };
+    }
+
+    const allowed = getAllowedNumbers();
+    if (allowed.length > 0 && !allowed.includes(senderPhone.replace(/\D/g, ""))) {
+      return null;
+    }
+
+    return { gemini: this.gemini, sheets: this.sheets, userLabel: "Padrão" };
+  }
 
   async handleIncomingMessage(msg: IncomingWhatsAppMessage): Promise<void> {
     if (this.processedMessageIds.has(msg.messageId)) {
@@ -38,11 +95,13 @@ export class AssistantService {
       if (oldest) this.processedMessageIds.delete(oldest);
     }
 
-    const allowed = getAllowedNumbers();
-    if (allowed.length > 0 && !allowed.includes(msg.from.replace(/\D/g, ""))) {
+    const resolved = this.resolveServicesForSender(msg.from);
+    if (!resolved) {
       console.warn(`Mensagem ignorada de número não autorizado: ${msg.from}`);
       return;
     }
+    const { gemini, sheets, userLabel } = resolved;
+    console.log(`[Assistant] Atendendo ${msg.from} (perfil: ${userLabel})`);
 
     await this.whatsapp.markAsRead(msg.messageId);
 
@@ -71,14 +130,14 @@ export class AssistantService {
 
       let referencedTransactions: StoredTransaction[] = [];
       if (msg.quotedMessageId) {
-        referencedTransactions = await this.sheets.findBySummaryMessageId(
+        referencedTransactions = await sheets.findBySummaryMessageId(
           msg.quotedMessageId
         );
       }
 
-      const allTransactions = await this.sheets.getAllTransactions();
+      const allTransactions = await sheets.getAllTransactions();
 
-      const analysis = await this.gemini.analyzeInput({
+      const analysis = await gemini.analyzeInput({
         text: msg.text ?? msg.caption,
         media,
         referencedTransactions,
@@ -95,7 +154,7 @@ export class AssistantService {
           return;
         }
 
-        const saved = await this.sheets.appendTransactions(
+        const saved = await sheets.appendTransactions(
           analysis.transactions,
           analysis.sourceLabel || "WhatsApp"
         );
@@ -111,7 +170,7 @@ export class AssistantService {
         );
 
         if (sentMessageId) {
-          await this.sheets.attachSummaryMessageId(saved, sentMessageId);
+          await sheets.attachSummaryMessageId(saved, sentMessageId);
         }
         return;
       }
@@ -130,7 +189,7 @@ export class AssistantService {
 
         for (const corr of analysis.corrections) {
           if (corr.operation === "delete") {
-            const deleted = await this.sheets.deleteTransactionById(corr.targetId);
+            const deleted = await sheets.deleteTransactionById(corr.targetId);
             if (deleted) {
               reportLines.push(
                 `🗑️ *Removido* \`${deleted.id}\`: ${deleted.description} (${formatCurrencyBRL(deleted.amount)})`
@@ -139,7 +198,7 @@ export class AssistantService {
               reportLines.push(`⚠️ Não encontrei o lançamento \`${corr.targetId}\` para remover.`);
             }
           } else if (corr.operation === "update" && corr.patch) {
-            const updated = await this.sheets.updateTransactionById(
+            const updated = await sheets.updateTransactionById(
               corr.targetId,
               corr.patch
             );
@@ -164,7 +223,7 @@ export class AssistantService {
       }
 
       if (analysis.intent === "query_summary") {
-        const summary = await this.sheets.getPeriodSummary(analysis.summaryFilterMonth);
+        const summary = await sheets.getPeriodSummary(analysis.summaryFilterMonth);
         const periodLabel = analysis.summaryFilterMonth
           ? `(${analysis.summaryFilterMonth})`
           : "(Geral)";
