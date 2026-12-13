@@ -1,13 +1,15 @@
 import { z } from "zod";
 
-export const transactionTypeSchema = z.enum(["Lucro", "Gasto"]);
+export const transactionTypeSchema = z.enum(["Lucro", "Gasto", "Investimento"]);
 export type TransactionType = z.infer<typeof transactionTypeSchema>;
 
 export const extractedTransactionSchema = z.object({
   date: z
     .string()
     .describe("Data da transação no formato DD/MM/AAAA. Se não informada, usar a data atual."),
-  type: transactionTypeSchema.describe("'Lucro' para entradas/receitas/vendas; 'Gasto' para despesas/compras/pagamentos."),
+  type: transactionTypeSchema.describe(
+    "'Lucro' para entradas/receitas/vendas; 'Gasto' para despesas/compras/pagamentos; 'Investimento' para aportes/depósitos em caixinha ou aplicações financeiras."
+  ),
   category: z
     .string()
     .describe("Categoria curta (ex: Alimentação, Transporte, Moradia, Saúde, Lazer, Vendas, Serviços, Impostos, Outros)."),

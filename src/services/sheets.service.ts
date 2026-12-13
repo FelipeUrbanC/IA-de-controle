@@ -35,7 +35,15 @@ const GASTO_CATEGORIES = [
   "Outros",
 ];
 
-const LUCRO_CATEGORIES = ["Vendas", "Serviços", "Salário", "Investimentos", "Outros"];
+const LUCRO_CATEGORIES = ["Vendas", "Serviços", "Salário", "Outros"];
+
+const INVESTIMENTO_CATEGORIES = [
+  "Reserva / Caixinha",
+  "Renda Fixa",
+  "Ações / FIIs",
+  "Cripto",
+  "Outros",
+];
 
 export function normalizeSheetDate(raw: unknown): string {
   if (typeof raw === "number" && Number.isFinite(raw) && raw > 20000) {
@@ -193,11 +201,14 @@ export class SheetsService {
   }
 
   private async updateResumoValues(): Promise<{
+    gastosHeaderRowIndex: number;
     lucrosHeaderRowIndex: number;
+    investHeaderRowIndex: number;
     totalRows: number;
   }> {
     const categoriesGasto = GASTO_CATEGORIES;
     const categoriesLucro = LUCRO_CATEGORIES;
+    const categoriesInvest = INVESTIMENTO_CATEGORIES;
     const dateExpr = `IF(ISNUMBER('${this.sheetName}'!$B$2:$B);TEXT('${this.sheetName}'!$B$2:$B;"mm/yyyy");RIGHT('${this.sheetName}'!$B$2:$B;7))`;
 
     const values: Array<Array<string | number>> = [
@@ -212,6 +223,14 @@ export class SheetsService {
         `=ARRAYFORMULA(SUM(IF(('${this.sheetName}'!$C$2:$C="Gasto")*(${dateExpr}=$B$2);'${this.sheetName}'!$F$2:$F;0)))`,
       ],
       ["Saldo do Mês", "=B3-B4"],
+      [
+        "Investido no Mês",
+        `=ARRAYFORMULA(SUM(IF(('${this.sheetName}'!$C$2:$C="Investimento")*(${dateExpr}=$B$2);'${this.sheetName}'!$F$2:$F;0)))`,
+      ],
+      [
+        "Total Acumulado (Caixinha)",
+        `=SUMIF('${this.sheetName}'!C:C;"Investimento";'${this.sheetName}'!F:F)`,
+      ],
       [
         "Qtd. Lançamentos (Mês)",
         `=ARRAYFORMULA(SUM(IF((${dateExpr}=$B$2)*('${this.sheetName}'!$A$2:$A<>"");1;0)))`,
@@ -228,6 +247,12 @@ export class SheetsService {
         cat,
         `=ARRAYFORMULA(SUM(IF(('${this.sheetName}'!$C$2:$C="Lucro")*('${this.sheetName}'!$D$2:$D="${cat}")*(${dateExpr}=$B$2);'${this.sheetName}'!$F$2:$F;0)))`,
       ]),
+      ["", ""],
+      ["Caixinha de Investimentos (Acumulado)", "Total (R$)"],
+      ...categoriesInvest.map((cat) => [
+        cat,
+        `=SUMIFS('${this.sheetName}'!F:F;'${this.sheetName}'!C:C;"Investimento";'${this.sheetName}'!D:D;"${cat}")`,
+      ]),
     ];
 
     await this.sheets.spreadsheets.values.update({
@@ -237,8 +262,15 @@ export class SheetsService {
       requestBody: { values },
     });
 
-    const lucrosHeaderRowIndex = 9 + categoriesGasto.length;
-    return { lucrosHeaderRowIndex, totalRows: values.length };
+    const gastosHeaderRowIndex = 9;
+    const lucrosHeaderRowIndex = gastosHeaderRowIndex + 2 + categoriesGasto.length;
+    const investHeaderRowIndex = lucrosHeaderRowIndex + 2 + categoriesLucro.length;
+    return {
+      gastosHeaderRowIndex,
+      lucrosHeaderRowIndex,
+      investHeaderRowIndex,
+      totalRows: values.length,
+    };
   }
 
   private colIndexToLetter(colIndexZeroBased: number): string {
@@ -278,6 +310,7 @@ export class SheetsService {
       "Total Lucros",
       "Total Gastos",
       "Saldo do Mês",
+      "Investido no Mês",
       "Qtd.",
       ...GASTO_CATEGORIES,
     ];
@@ -296,6 +329,7 @@ export class SheetsService {
         `=ARRAYFORMULA(SUM(IF(('${this.sheetName}'!$C$2:$C="Lucro")*(${dateExpr}=A${rowNum});'${this.sheetName}'!$F$2:$F;0)))`,
         `=ARRAYFORMULA(SUM(IF(('${this.sheetName}'!$C$2:$C="Gasto")*(${dateExpr}=A${rowNum});'${this.sheetName}'!$F$2:$F;0)))`,
         `=B${rowNum}-C${rowNum}`,
+        `=ARRAYFORMULA(SUM(IF(('${this.sheetName}'!$C$2:$C="Investimento")*(${dateExpr}=A${rowNum});'${this.sheetName}'!$F$2:$F;0)))`,
         `=ARRAYFORMULA(SUM(IF((${dateExpr}=A${rowNum})*('${this.sheetName}'!$A$2:$A<>"");1;0)))`,
         ...categoryFormulas,
       ];
@@ -323,7 +357,12 @@ export class SheetsService {
 
   async formatSpreadsheet(): Promise<void> {
     await this.ensureInitialized();
-    const { lucrosHeaderRowIndex, totalRows } = await this.updateResumoValues();
+    const {
+      gastosHeaderRowIndex,
+      lucrosHeaderRowIndex,
+      investHeaderRowIndex,
+      totalRows,
+    } = await this.updateResumoValues();
     const livroMeta = await this.updateLivroMensalValues();
 
     if (
@@ -542,6 +581,34 @@ export class SheetsService {
           },
         },
       },
+      {
+        addConditionalFormatRule: {
+          index: 2,
+          rule: {
+            ranges: [
+              {
+                sheetId: mainId,
+                startRowIndex: 1,
+                startColumnIndex: 2,
+                endColumnIndex: 3,
+              },
+            ],
+            booleanRule: {
+              condition: {
+                type: "TEXT_EQ",
+                values: [{ userEnteredValue: "Investimento" }],
+              },
+              format: {
+                backgroundColor: { red: 0.86, green: 0.92, blue: 1 },
+                textFormat: {
+                  foregroundColor: { red: 0.12, green: 0.25, blue: 0.69 },
+                  bold: true,
+                },
+              },
+            },
+          },
+        },
+      },
       ...widthRequests,
       // Larguras e estilos da aba Resumo
       {
@@ -592,7 +659,7 @@ export class SheetsService {
         },
       },
       // Cabeçalhos da aba Resumo
-      ...[0, 7, lucrosHeaderRowIndex].map((rowIdx) => ({
+      ...[0, gastosHeaderRowIndex, lucrosHeaderRowIndex, investHeaderRowIndex].map((rowIdx) => ({
         repeatCell: {
           range: {
             sheetId: resumoId,
@@ -650,13 +717,13 @@ export class SheetsService {
           fields: "userEnteredFormat.horizontalAlignment",
         },
       },
-      // Moeda BRL nos totais do Resumo (linhas 3 a 5: Lucros, Gastos, Saldo)
+      // Moeda BRL nos totais do Resumo (linhas 3 a 7: Lucros, Gastos, Saldo, Investido Mês, Caixinha Acumulada)
       {
         repeatCell: {
           range: {
             sheetId: resumoId,
             startRowIndex: 2,
-            endRowIndex: 5,
+            endRowIndex: 7,
             startColumnIndex: 1,
             endColumnIndex: 2,
           },
@@ -670,12 +737,31 @@ export class SheetsService {
           fields: "userEnteredFormat(numberFormat,horizontalAlignment,textFormat)",
         },
       },
+      // Destaque azul na linha 7 (Total Acumulado Caixinha)
       {
         repeatCell: {
           range: {
             sheetId: resumoId,
-            startRowIndex: 5,
-            endRowIndex: 6,
+            startRowIndex: 6,
+            endRowIndex: 7,
+            startColumnIndex: 0,
+            endColumnIndex: 2,
+          },
+          cell: {
+            userEnteredFormat: {
+              backgroundColor: { red: 0.86, green: 0.92, blue: 1 },
+              textFormat: { foregroundColor: { red: 0.12, green: 0.25, blue: 0.69 }, bold: true },
+            },
+          },
+          fields: "userEnteredFormat(backgroundColor,textFormat)",
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: resumoId,
+            startRowIndex: 7,
+            endRowIndex: 8,
             startColumnIndex: 1,
             endColumnIndex: 2,
           },
@@ -692,7 +778,7 @@ export class SheetsService {
         repeatCell: {
           range: {
             sheetId: resumoId,
-            startRowIndex: 8,
+            startRowIndex: gastosHeaderRowIndex + 1,
             endRowIndex: totalRows,
             startColumnIndex: 1,
             endColumnIndex: 2,
@@ -746,7 +832,7 @@ export class SheetsService {
           index: 2,
           rule: {
             ranges: [
-              { sheetId: resumoId, startRowIndex: 8, endRowIndex: totalRows, startColumnIndex: 1, endColumnIndex: 2 },
+              { sheetId: resumoId, startRowIndex: gastosHeaderRowIndex + 1, endRowIndex: totalRows, startColumnIndex: 1, endColumnIndex: 2 },
             ],
             booleanRule: {
               condition: { type: "NUMBER_EQ", values: [{ userEnteredValue: "0" }] },
@@ -799,7 +885,7 @@ export class SheetsService {
           fields: "pixelSize",
         },
       },
-      ...[100, 130, 130, 130, 75].map((px, idx) => ({
+      ...[100, 130, 130, 130, 130, 75].map((px, idx) => ({
         updateDimensionProperties: {
           range: { sheetId: livroId, dimension: "COLUMNS", startIndex: idx, endIndex: idx + 1 },
           properties: { pixelSize: px },
@@ -811,7 +897,7 @@ export class SheetsService {
           range: {
             sheetId: livroId,
             dimension: "COLUMNS",
-            startIndex: 5,
+            startIndex: 6,
             endIndex: livroMeta.totalCols,
           },
           properties: { pixelSize: 115 },
@@ -955,6 +1041,7 @@ export class SheetsService {
             "userEnteredFormat(numberFormat,horizontalAlignment,verticalAlignment,textFormat)",
         },
       },
+      // Destaque azul em Investido no Mês (E)
       {
         repeatCell: {
           range: {
@@ -963,6 +1050,30 @@ export class SheetsService {
             endRowIndex: livroMeta.totalRows,
             startColumnIndex: 4,
             endColumnIndex: 5,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: { type: "CURRENCY", pattern: '"R$" #,##0.00' },
+              horizontalAlignment: "RIGHT",
+              verticalAlignment: "MIDDLE",
+              textFormat: {
+                foregroundColor: { red: 0.12, green: 0.25, blue: 0.69 },
+                bold: true,
+              },
+            },
+          },
+          fields:
+            "userEnteredFormat(numberFormat,horizontalAlignment,verticalAlignment,textFormat)",
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: livroId,
+            startRowIndex: 1,
+            endRowIndex: livroMeta.totalRows,
+            startColumnIndex: 5,
+            endColumnIndex: 6,
           },
           cell: {
             userEnteredFormat: {
@@ -981,7 +1092,7 @@ export class SheetsService {
             sheetId: livroId,
             startRowIndex: 1,
             endRowIndex: livroMeta.totalRows,
-            startColumnIndex: 5,
+            startColumnIndex: 6,
             endColumnIndex: livroMeta.totalCols,
           },
           cell: {
@@ -1092,7 +1203,7 @@ export class SheetsService {
                 sheetId: livroId,
                 startRowIndex: 1,
                 endRowIndex: livroMeta.totalRows - 1,
-                startColumnIndex: 5,
+                startColumnIndex: 6,
                 endColumnIndex: livroMeta.totalCols,
               },
             ],
@@ -1201,10 +1312,17 @@ export class SheetsService {
       .map((row, idx): StoredTransaction | null => {
         const id = String(row[0] ?? "").trim();
         if (!id) return null;
+        const rawType = String(row[2] ?? "");
+        const type =
+          rawType === "Lucro"
+            ? "Lucro"
+            : rawType === "Investimento"
+              ? "Investimento"
+              : "Gasto";
         return {
           id,
           date: normalizeSheetDate(row[1]),
-          type: String(row[2]) === "Lucro" ? "Lucro" : "Gasto",
+          type,
           category: String(row[3] ?? ""),
           description: String(row[4] ?? ""),
           amount: Number(row[5] ?? 0),
@@ -1299,6 +1417,8 @@ export class SheetsService {
     totalLucros: number;
     totalGastos: number;
     saldo: number;
+    totalInvestimentos: number;
+    totalInvestimentosAcumulado: number;
     count: number;
   }> {
     const all = await this.getAllTransactions();
@@ -1312,11 +1432,19 @@ export class SheetsService {
     const totalGastos = filtered
       .filter((t) => t.type === "Gasto")
       .reduce((sum, t) => sum + t.amount, 0);
+    const totalInvestimentos = filtered
+      .filter((t) => t.type === "Investimento")
+      .reduce((sum, t) => sum + t.amount, 0);
+    const totalInvestimentosAcumulado = all
+      .filter((t) => t.type === "Investimento")
+      .reduce((sum, t) => sum + t.amount, 0);
 
     return {
       totalLucros,
       totalGastos,
       saldo: totalLucros - totalGastos,
+      totalInvestimentos,
+      totalInvestimentosAcumulado,
       count: filtered.length,
     };
   }

@@ -34,6 +34,9 @@ export function formatCreatedSummaryMessage(
   const totalLucros = records
     .filter((r) => r.type === "Lucro")
     .reduce((acc, r) => acc + r.amount, 0);
+  const totalInvestimentos = records
+    .filter((r) => r.type === "Investimento")
+    .reduce((acc, r) => acc + r.amount, 0);
 
   const lines: string[] = [
     `*Registrado na planilha* (${sourceLabel})`,
@@ -41,7 +44,8 @@ export function formatCreatedSummaryMessage(
   ];
 
   records.forEach((item, index) => {
-    const icon = item.type === "Lucro" ? "🟢" : "🔴";
+    const icon =
+      item.type === "Lucro" ? "🟢" : item.type === "Investimento" ? "🔵" : "🔴";
     lines.push(
       `${index + 1}. ${icon} *${item.type}* | \`${item.id}\`\n` +
         `   • *Valor:* ${formatCurrencyBRL(item.amount)}\n` +
@@ -57,6 +61,9 @@ export function formatCreatedSummaryMessage(
   }
   if (totalGastos > 0) {
     lines.push(`*Total Gastos:* ${formatCurrencyBRL(totalGastos)}`);
+  }
+  if (totalInvestimentos > 0) {
+    lines.push(`*Total Investido (Caixinha):* ${formatCurrencyBRL(totalInvestimentos)}`);
   }
 
   lines.push("");

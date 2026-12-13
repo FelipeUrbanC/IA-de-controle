@@ -234,6 +234,8 @@ export class AssistantService {
           `🟢 *Lucros:* ${formatCurrencyBRL(summary.totalLucros)}`,
           `🔴 *Gastos:* ${formatCurrencyBRL(summary.totalGastos)}`,
           `💰 *Saldo:* ${formatCurrencyBRL(summary.saldo)}`,
+          `🔵 *Investido ${periodLabel}:* ${formatCurrencyBRL(summary.totalInvestimentos)}`,
+          `🏦 *Caixinha Acumulada:* ${formatCurrencyBRL(summary.totalInvestimentosAcumulado)}`,
           `📄 *Lançamentos:* ${summary.count}`,
         ].join("\n");
 

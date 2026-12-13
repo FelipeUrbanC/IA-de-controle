@@ -27,7 +27,7 @@ const ANALYSIS_RESPONSE_SCHEMA: Schema = {
         type: Type.OBJECT,
         properties: {
           date: { type: Type.STRING, description: "Data no formato DD/MM/AAAA" },
-          type: { type: Type.STRING, enum: ["Lucro", "Gasto"] },
+          type: { type: Type.STRING, enum: ["Lucro", "Gasto", "Investimento"] },
           category: { type: Type.STRING },
           description: { type: Type.STRING },
           amount: { type: Type.NUMBER, description: "Valor numérico positivo em BRL" },
@@ -48,7 +48,7 @@ const ANALYSIS_RESPONSE_SCHEMA: Schema = {
             type: Type.OBJECT,
             properties: {
               date: { type: Type.STRING },
-              type: { type: Type.STRING, enum: ["Lucro", "Gasto"] },
+              type: { type: Type.STRING, enum: ["Lucro", "Gasto", "Investimento"] },
               category: { type: Type.STRING },
               description: { type: Type.STRING },
               amount: { type: Type.NUMBER },
@@ -135,12 +135,16 @@ Data atual (Brasil): ${today}.
 REGRAS DE EXTRAÇÃO (intent = "create_transactions"):
 1. Áudios, textos, fotos de comprovantes, PDFs de pagamentos e extratos de cartão:
    - Se for um extrato de cartão ou fatura em PDF/imagem com vários itens, extraia TODOS os lançamentos individuais relevantes em "transactions" (ignore linhas de "pagamento de fatura anterior", "saldo anterior" ou "total da fatura" para não duplicar).
-   - Classifique "type" estritamente como "Lucro" (entradas, recebimentos, consultas, procedimentos, vendas, salário, pix recebido, reembolso) ou "Gasto" (compras, pagamentos a funcionários, despesas da clínica/pessoais, taxas).
+   - Classifique "type" estritamente como:
+     * "Lucro": entradas, recebimentos, consultas, procedimentos, vendas, salário, pix recebido, reembolso.
+     * "Gasto": compras, pagamentos a funcionários, despesas da clínica/pessoais, pensão, taxas.
+     * "Investimento": aportes ou depósitos em caixinha/reserva, CDB, Tesouro Direto, ações, FIIs, cripto, poupança, previdência (NÃO classifique investimento como Lucro nem como Gasto).
    - "amount" deve ser sempre número positivo (ex: 129.90), nunca negativo.
    - "date" sempre no formato DD/MM/AAAA. Se não houver data no áudio/texto/comprovante, use ${today}.
    - "category": use exatamente uma destas categorias padrão quando aplicável:
      * Para Gasto: Funcionários (salários, secretária, recepcionista, enfermeiro, diarista, folha, FGTS, benefícios), Pensão (pensão alimentícia), Alimentação, Transporte, Moradia, Saúde, Lazer, Educação, Assinaturas, Compras, Impostos, Outros.
-     * Para Lucro: Vendas, Serviços (consultas, procedimentos, atendimentos), Salário, Investimentos, Outros.
+     * Para Lucro: Vendas, Serviços (consultas, procedimentos, atendimentos), Salário, Outros.
+     * Para Investimento: Reserva / Caixinha, Renda Fixa, Ações / FIIs, Cripto, Outros.
    - "paymentMethod": Pix, Cartão de Crédito, Cartão de Débito, Dinheiro, Boleto, Transferência ou Não informado.
 
 REGRAS DE CORREÇÃO (intent = "correct_transactions"):

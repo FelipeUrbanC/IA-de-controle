@@ -42,14 +42,30 @@ describe("formatCreatedSummaryMessage", () => {
         createdAt: "28/11/2026 16:55:00",
         rowNumber: 3,
       },
+      {
+        id: "TX-1003C",
+        date: "28/11/2026",
+        type: "Investimento",
+        category: "Renda Fixa",
+        description: "Aporte CDB Caixinha",
+        amount: 1000,
+        paymentMethod: "Pix",
+        notes: "",
+        source: "Áudio",
+        summaryMessageId: "",
+        createdAt: "28/11/2026 16:55:00",
+        rowNumber: 4,
+      },
     ];
 
     const text = formatCreatedSummaryMessage(records, "Áudio");
     expect(text).toContain("TX-1001A");
     expect(text).toContain("TX-1002B");
+    expect(text).toContain("TX-1003C");
     expect(text).toContain("Almoço restaurante");
     expect(text).toContain("Total Lucros");
     expect(text).toContain("Total Gastos");
+    expect(text).toContain("Total Investido (Caixinha)");
     expect(text).toContain("responda esta mensagem");
   });
 });
