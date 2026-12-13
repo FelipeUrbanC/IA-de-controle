@@ -46,6 +46,58 @@ app.get("/format-sheet", async (req, res) => {
   }
 });
 
+app.get("/test-bot", async (req, res) => {
+  const token = req.query["token"];
+  if (token !== env.WHATSAPP_VERIFY_TOKEN) {
+    res.sendStatus(403);
+    return;
+  }
+
+  const text =
+    typeof req.query["text"] === "string" && req.query["text"].trim()
+      ? req.query["text"].trim()
+      : "Gastei 10 reais no cafe";
+  const phone =
+    typeof req.query["phone"] === "string" ? req.query["phone"].trim() : "";
+  const save = req.query["save"] === "true";
+  const sendWhatsApp = req.query["sendWhatsApp"] === "true";
+
+  try {
+    const analysis = await geminiService.analyzeInput({ text });
+    let whatsappMessageId: string | null = null;
+    let whatsappError: string | null = null;
+
+    if (sendWhatsApp && phone) {
+      try {
+        whatsappMessageId = await whatsappService.sendTextMessage(
+          phone,
+          `Teste do bot ok! Interpretei: ${analysis.intent} (${analysis.transactions?.length ?? 0} item(ns)).`
+        );
+      } catch (err) {
+        whatsappError = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    res.json({
+      status: "ok",
+      saveRequested: save,
+      note: save
+        ? "Use o WhatsApp ou /webhook para gravação completa com resumo."
+        : "Simulação apenas no Gemini (nada foi gravado na planilha).",
+      analysis,
+      whatsapp: sendWhatsApp
+        ? { sent: !whatsappError, messageId: whatsappMessageId, error: whatsappError }
+        : "não solicitado (passe &sendWhatsApp=true&phone=55...)",
+    });
+  } catch (err) {
+    console.error("Erro em /test-bot:", err);
+    res.status(500).json({
+      error: "Falha no teste do bot",
+      details: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
 // Verificação do Webhook da Meta (WhatsApp Cloud API)
 app.get("/webhook", (req, res) => {
   const mode = req.query["hub.mode"];
