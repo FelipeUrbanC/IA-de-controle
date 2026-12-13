@@ -614,7 +614,7 @@ export class SheetsService {
       {
         updateDimensionProperties: {
           range: { sheetId: resumoId, dimension: "COLUMNS", startIndex: 0, endIndex: 1 },
-          properties: { pixelSize: 220 },
+          properties: { pixelSize: 275 },
           fields: "pixelSize",
         },
       },
